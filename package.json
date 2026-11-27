@@ -5,10 +5,10 @@
   "version": "1.0.0",
   "description": "二次元風格分鏡與劇本可視化無限畫布（YumeFrame 夢映畫布）",
   "main": "./out/main/index.js",
-  "homepage": "https://github.com/violetevergarden455100/YumeFrame",
+  "homepage": "https://github.com/vaiorett/YumeFrame",
   "repository": {
     "type": "git",
-    "url": "https://github.com/violetevergarden455100/YumeFrame.git"
+    "url": "https://github.com/vaiorett/YumeFrame.git"
   },
   "author": "Vaiorett",
   "license": "MIT",

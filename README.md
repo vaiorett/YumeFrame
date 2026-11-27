@@ -187,7 +187,7 @@ HTML5 原生 `<video controls>` 會攔截整個影片區域的指標事件，導
 ### 安裝與啟動（免打包直啟）
 
 ```bash
-git clone https://github.com/violetevergarden455100/YumeFrame.git
+git clone https://github.com/vaiorett/YumeFrame.git
 cd YumeFrame
 npm install
 npm run build
