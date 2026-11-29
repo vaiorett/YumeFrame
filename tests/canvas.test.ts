@@ -40,6 +40,30 @@ describe('YumeFrame layout & outline logic', () => {
     expect(isInsideGroup(s2, g)).toBe(true);
   });
 
+  it('arranges cards inside a group into a single clean horizontal row in horizontal mode', () => {
+    const board = createStarterBoard('b_horiz');
+    // 移開連線、打亂 Y 座標，測試無連線卡片橫向排版與單列對齊
+    board.edges = [];
+    board.nodes.find((n) => n.id === 'txt_outline')!.position = { x: 100, y: 150 };
+    board.nodes.find((n) => n.id === 'shot_01')!.position = { x: 120, y: 380 };
+    board.nodes.find((n) => n.id === 'shot_02')!.position = { x: 140, y: 520 };
+    board.nodes.find((n) => n.id === 'grp_act1')!.height = 900;
+
+    const arranged = autoArrangeNodes(board.nodes, board.edges, 'grp_act1', 'horizontal');
+    const g = arranged.find((n) => n.id === 'grp_act1')!;
+    const txt = arranged.find((n) => n.id === 'txt_outline')!;
+    const s1 = arranged.find((n) => n.id === 'shot_01')!;
+    const s2 = arranged.find((n) => n.id === 'shot_02')!;
+
+    expect(txt.position.y).toBe(s1.position.y);
+    expect(s1.position.y).toBe(s2.position.y);
+    expect(txt.position.x).toBeLessThan(s1.position.x);
+    expect(s1.position.x).toBeLessThan(s2.position.x);
+    expect(isInsideGroup(txt, g)).toBe(true);
+    expect(isInsideGroup(s1, g)).toBe(true);
+    expect(isInsideGroup(s2, g)).toBe(true);
+  });
+
   it('exports valid Obsidian Canvas JSON', () => {
     const board = createStarterBoard('b3');
     const json = JSON.parse(boardToObsidianCanvas(board)) as { nodes: unknown[]; edges: unknown[] };
@@ -89,6 +113,14 @@ describe('BoardStore persistence, media import & legacy migration', () => {
     expect(p1.theme).toBe('sakura');
     const p2 = await store.setPrefs({ theme: 'starlight' });
     expect(p2.theme).toBe('starlight');
+
+    // 確認畫布清單依自然數序穩定排序（方便滑鼠滾輪依序切換）
+    await store.createBoard('02｜第二張');
+    await store.createBoard('01｜第一張');
+    await store.createBoard('10｜第十張');
+    const sortedNames = (await store.listBoards()).map((b) => b.name);
+    expect(sortedNames.indexOf('01｜第一張')).toBeLessThan(sortedNames.indexOf('02｜第二張'));
+    expect(sortedNames.indexOf('02｜第二張')).toBeLessThan(sortedNames.indexOf('10｜第十張'));
   });
 
   it('non-destructively migrates legacy KomaCanvas boards and rewrites media paths', async () => {

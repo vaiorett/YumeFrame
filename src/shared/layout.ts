@@ -155,17 +155,102 @@ export function computeOutline(nodes: CanvasNode[], edges: CanvasEdge[]): Outlin
   return sections;
 }
 
+export type ArrangeMode = 'flow' | 'horizontal';
+
+function compareLogicalOrder(a: CanvasNode, b: CanvasNode, layers: Map<string, number>): number {
+  const la = layers.get(a.id) ?? 0;
+  const lb = layers.get(b.id) ?? 0;
+  if (la !== lb) return la - lb;
+  if (a.data.kind === 'shot' && b.data.kind === 'shot' && a.data.code !== b.data.code) {
+    return a.data.code.localeCompare(b.data.code, undefined, { numeric: true });
+  }
+  return a.position.x - b.position.x || a.position.y - b.position.y;
+}
+
 /**
  * 依連線方向與場次分組自動整理卡片排版：
- * - 每個場次框內由左到右依連線層級對齊，並自動調整分組框包住全部卡片
- * - 各場次依序由上而下排列，未分組卡片排在下方
+ * - mode = 'horizontal'：將卡片依邏輯順序（連線層級 → 鏡號 → 左到右）排成單一俐落橫列
+ * - mode = 'flow'：有內部連線時依拓撲層級由左到右分欄；無連線時改為橫向網格排列，不再疊成超長縱欄
+ * - 各場次依序由上而下排列，並自動貼齊分組框大小
  */
-export function autoArrangeNodes(nodes: CanvasNode[], edges: CanvasEdge[], targetGroupId?: string): CanvasNode[] {
+export function autoArrangeNodes(
+  nodes: CanvasNode[],
+  edges: CanvasEdge[],
+  targetGroupId?: string,
+  mode: ArrangeMode = 'flow'
+): CanvasNode[] {
   const cloned = nodes.map((n) => ({ ...n, position: { ...n.position } }));
   const byId = new Map(cloned.map((n) => [n.id, n]));
 
-  const arrangeCluster = (cluster: CanvasNode[], originX: number, originY: number): { width: number; height: number } => {
+  const arrangeHorizontal = (cluster: CanvasNode[], originX: number, originY: number): { width: number; height: number } => {
     if (!cluster.length) return { width: 420, height: 240 };
+    const layers = computeLayers(cluster, edges);
+    const ordered = [...cluster].sort((a, b) => compareLogicalOrder(a, b, layers));
+    const gapX = 44;
+    let cursorX = originX;
+    let maxHeight = 0;
+
+    for (const c of ordered) {
+      c.position.x = Math.round(cursorX);
+      c.position.y = Math.round(originY);
+      cursorX += c.width + gapX;
+      maxHeight = Math.max(maxHeight, c.height);
+    }
+
+    return {
+      width: Math.max(320, cursorX - originX - gapX),
+      height: Math.max(200, maxHeight)
+    };
+  };
+
+  const arrangeCluster = (
+    cluster: CanvasNode[],
+    originX: number,
+    originY: number,
+    clusterMode: ArrangeMode
+  ): { width: number; height: number } => {
+    if (!cluster.length) return { width: 420, height: 240 };
+    if (clusterMode === 'horizontal') {
+      return arrangeHorizontal(cluster, originX, originY);
+    }
+
+    const ids = new Set(cluster.map((c) => c.id));
+    const hasInternalEdges = edges.some((e) => ids.has(e.source) && ids.has(e.target) && e.source !== e.target);
+
+    // 若場次內卡片彼此尚未連線，預設以橫向每列最多 4 張排列，避免全部堆成一縱欄
+    if (!hasInternalEdges) {
+      const ordered = [...cluster].sort((a, b) => {
+        if (a.data.kind === 'shot' && b.data.kind === 'shot' && a.data.code !== b.data.code) {
+          return a.data.code.localeCompare(b.data.code, undefined, { numeric: true });
+        }
+        return a.position.y - b.position.y || a.position.x - b.position.x;
+      });
+      const perRow = 4;
+      const gapX = 44;
+      const gapY = 36;
+      let cursorY = originY;
+      let maxRowW = 0;
+
+      for (let i = 0; i < ordered.length; i += perRow) {
+        const row = ordered.slice(i, i + perRow);
+        let cursorX = originX;
+        let rowH = 0;
+        for (const c of row) {
+          c.position.x = Math.round(cursorX);
+          c.position.y = Math.round(cursorY);
+          cursorX += c.width + gapX;
+          rowH = Math.max(rowH, c.height);
+        }
+        maxRowW = Math.max(maxRowW, cursorX - originX - gapX);
+        cursorY += rowH + gapY;
+      }
+
+      return {
+        width: Math.max(320, maxRowW),
+        height: Math.max(200, cursorY - originY - gapY)
+      };
+    }
+
     const layers = computeLayers(cluster, edges);
     const cols = new Map<number, CanvasNode[]>();
     for (const c of cluster) {
@@ -207,7 +292,7 @@ export function autoArrangeNodes(nodes: CanvasNode[], edges: CanvasEdge[], targe
     const padX = 36;
     const padTop = 70;
     const padBottom = 36;
-    const size = arrangeCluster(inside, group.position.x + padX, group.position.y + padTop);
+    const size = arrangeCluster(inside, group.position.x + padX, group.position.y + padTop, mode);
     group.width = Math.round(size.width + padX * 2);
     group.height = Math.round(size.height + padTop + padBottom);
     return cloned;
@@ -231,7 +316,7 @@ export function autoArrangeNodes(nodes: CanvasNode[], edges: CanvasEdge[], targe
     const padX = 36;
     const padTop = 70;
     const padBottom = 36;
-    const size = arrangeCluster(inside, g.position.x + padX, g.position.y + padTop);
+    const size = arrangeCluster(inside, g.position.x + padX, g.position.y + padTop, mode);
     g.width = Math.round(size.width + padX * 2);
     g.height = Math.round(size.height + padTop + padBottom);
     cursorY += g.height + groupGapY;
@@ -239,7 +324,7 @@ export function autoArrangeNodes(nodes: CanvasNode[], edges: CanvasEdge[], targe
 
   const loose = cards.filter((c) => !assigned.has(c.id));
   if (loose.length > 0) {
-    arrangeCluster(loose, startX, cursorY);
+    arrangeCluster(loose, startX, cursorY, mode);
   }
 
   return cloned;

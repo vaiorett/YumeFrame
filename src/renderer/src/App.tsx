@@ -19,6 +19,7 @@ import {
   ContextMenu,
   MediaLightbox,
   OutlineDrawer,
+  PromptEditorModal,
   ToastBanner,
   TopFloatingHud
 } from './components/Overlays';
@@ -32,6 +33,9 @@ function InfiniteCanvas() {
   const onNodesChange = useKomaStore((s) => s.onNodesChange);
   const onEdgesChange = useKomaStore((s) => s.onEdgesChange);
   const onConnect = useKomaStore((s) => s.onConnect);
+  const shiftHeld = useKomaStore((s) => s.shiftHeld);
+  const setShiftHeld = useKomaStore((s) => s.setShiftHeld);
+  const setMarqueeSelecting = useKomaStore((s) => s.setMarqueeSelecting);
   const beginGroupDrag = useKomaStore((s) => s.beginGroupDrag);
   const updateGroupDrag = useKomaStore((s) => s.updateGroupDrag);
   const endGroupDrag = useKomaStore((s) => s.endGroupDrag);
@@ -39,16 +43,70 @@ function InfiniteCanvas() {
   const addMediaCards = useKomaStore((s) => s.addMediaCards);
   const showToast = useKomaStore((s) => s.showToast);
 
-  const { screenToFlowPosition } = useReactFlow();
+  const { screenToFlowPosition, fitView } = useReactFlow();
   const [ctxMenu, setCtxMenu] = useState<{ screen: { x: number; y: number }; flow: { x: number; y: number } } | null>(null);
   const [dropActive, setDropActive] = useState(false);
   const lastPaneClickRef = useRef<{ time: number; x: number; y: number }>({ time: 0, x: 0, y: 0 });
+  const prevBoardIdRef = useRef<string>(boardId);
 
-  // 鍵盤快捷鍵（復原 / 重做 / 貼上圖片或文字）
+  // 切換畫布後平滑自動置中檢視
+  useEffect(() => {
+    if (!boardId || prevBoardIdRef.current === boardId) return;
+    prevBoardIdRef.current = boardId;
+    const raf = requestAnimationFrame(() => {
+      void fitView({ padding: 0.16, duration: 220 });
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [boardId, fitView]);
+
+  // 全域外部拖放遮罩生命週期保護：無論移出視窗、按 Esc 取消或放入鏡頭卡，皆立刻清除提示
+  useEffect(() => {
+    const clearDrop = () => setDropActive(false);
+
+    const onWindowDragOver = (e: DragEvent) => {
+      if (e.dataTransfer?.types.includes('Files')) {
+        setDropActive(true);
+      }
+    };
+
+    const onWindowDragLeave = (e: DragEvent) => {
+      if (
+        !e.relatedTarget ||
+        e.clientX <= 0 ||
+        e.clientY <= 0 ||
+        e.clientX >= window.innerWidth ||
+        e.clientY >= window.innerHeight
+      ) {
+        setDropActive(false);
+      }
+    };
+
+    window.addEventListener('dragover', onWindowDragOver, true);
+    window.addEventListener('dragleave', onWindowDragLeave, true);
+    window.addEventListener('drop', clearDrop, true);
+    window.addEventListener('dragend', clearDrop, true);
+    window.addEventListener('blur', clearDrop);
+    window.addEventListener('pointermove', clearDrop);
+    window.addEventListener('mousedown', clearDrop);
+    return () => {
+      window.removeEventListener('dragover', onWindowDragOver, true);
+      window.removeEventListener('dragleave', onWindowDragLeave, true);
+      window.removeEventListener('drop', clearDrop, true);
+      window.removeEventListener('dragend', clearDrop, true);
+      window.removeEventListener('blur', clearDrop);
+      window.removeEventListener('pointermove', clearDrop);
+      window.removeEventListener('mousedown', clearDrop);
+    };
+  }, []);
+
+  // 鍵盤快捷鍵（復原 / 重做 / Shift 框選穿透場次框 / 貼上圖片或文字）
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement | null;
       const inInput = el?.tagName === 'INPUT' || el?.tagName === 'TEXTAREA' || el?.isContentEditable;
+      if (e.key === 'Shift' && !inInput) {
+        setShiftHeld(true);
+      }
       if (!inInput && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
         e.preventDefault();
         if (e.shiftKey) useKomaStore.getState().redo();
@@ -58,7 +116,17 @@ function InfiniteCanvas() {
         useKomaStore.getState().redo();
       } else if (e.key === 'Escape') {
         setCtxMenu(null);
+        setDropActive(false);
       }
+    };
+
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.key === 'Shift') setShiftHeld(false);
+    };
+
+    const onWindowBlur = () => {
+      setShiftHeld(false);
+      setMarqueeSelecting(false);
     };
 
     const onPaste = async (e: ClipboardEvent) => {
@@ -92,12 +160,16 @@ function InfiniteCanvas() {
     };
 
     window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onWindowBlur);
     window.addEventListener('paste', onPaste);
     return () => {
       window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onWindowBlur);
       window.removeEventListener('paste', onPaste);
     };
-  }, [screenToFlowPosition]);
+  }, [screenToFlowPosition, setMarqueeSelecting, setShiftHeld]);
 
   // 雙擊畫布空白處立即建立文字卡並進入打字狀態（Obsidian Canvas 體驗）
   const onPaneClick = useCallback(
@@ -132,10 +204,6 @@ function InfiniteCanvas() {
       e.dataTransfer.dropEffect = 'copy';
       setDropActive(true);
     }
-  }, []);
-
-  const onDragLeave = useCallback((e: React.DragEvent) => {
-    if (e.currentTarget === e.target) setDropActive(false);
   }, []);
 
   const onDrop = useCallback(
@@ -184,9 +252,8 @@ function InfiniteCanvas() {
 
   return (
     <div
-      className={`canvas-root ${dropActive ? 'is-drop-active' : ''}`}
+      className={`canvas-root ${dropActive ? 'is-drop-active' : ''} ${shiftHeld ? 'is-shift-held' : ''}`}
       onDragOver={onDragOver}
-      onDragLeave={onDragLeave}
       onDrop={(e) => void onDrop(e)}
       onMouseDown={() => ctxMenu && setCtxMenu(null)}
     >
@@ -204,6 +271,8 @@ function InfiniteCanvas() {
         onConnect={onConnect}
         onPaneClick={onPaneClick}
         onPaneContextMenu={onPaneContextMenu}
+        onSelectionStart={() => setMarqueeSelecting(true)}
+        onSelectionEnd={() => requestAnimationFrame(() => setMarqueeSelecting(false))}
         onNodeDragStart={onNodeDragStart}
         onNodeDrag={onNodeDrag}
         onNodeDragStop={onNodeDragStop}
@@ -242,6 +311,7 @@ function InfiniteCanvas() {
       <OutlineDrawer />
       <ContextMenu pos={ctxMenu?.screen ?? null} flowPos={ctxMenu?.flow ?? { x: 0, y: 0 }} onClose={() => setCtxMenu(null)} />
       <MediaLightbox />
+      <PromptEditorModal />
       <ToastBanner />
     </div>
   );

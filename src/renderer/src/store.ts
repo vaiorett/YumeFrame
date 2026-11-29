@@ -8,7 +8,7 @@ import {
   type OnNodesChange
 } from '@xyflow/react';
 import { nanoid } from 'nanoid';
-import { autoArrangeNodes, isInsideGroup } from '@shared/layout';
+import { autoArrangeNodes, isInsideGroup, type ArrangeMode } from '@shared/layout';
 import type {
   BoardFile,
   BoardSummary,
@@ -124,11 +124,15 @@ export interface KomaState {
   focusNodeId: string | null;
   outlineOpen: boolean;
   lightbox: LightboxState | null;
+  promptModalNodeId: string | null;
+  marqueeSelecting: boolean;
+  shiftHeld: boolean;
   toast: string | null;
 
   init(): Promise<void>;
   toggleTheme(): Promise<void>;
   switchBoard(id: string): Promise<void>;
+  cycleBoard(delta: 1 | -1): Promise<void>;
   createBoard(name?: string): Promise<void>;
   renameBoard(name: string): Promise<void>;
   removeBoard(id: string): Promise<void>;
@@ -137,6 +141,8 @@ export interface KomaState {
   onNodesChange: OnNodesChange<KomaFlowNode>;
   onEdgesChange: OnEdgesChange<KomaFlowEdge>;
   onConnect(conn: Connection): void;
+  setMarqueeSelecting(active: boolean): void;
+  setShiftHeld(held: boolean): void;
 
   beginGroupDrag(groupId: string): void;
   updateGroupDrag(groupId: string, dx: number, dy: number): void;
@@ -157,10 +163,11 @@ export interface KomaState {
   updateEdgeData(edgeId: string, patch: Partial<KomaEdgeData>): void;
   deleteEdge(edgeId: string): void;
 
-  arrangeBoard(targetGroupId?: string): void;
+  arrangeBoard(targetGroupId?: string, mode?: ArrangeMode): void;
   clearFocusNode(): void;
   setOutlineOpen(open: boolean): void;
   openLightbox(lb: LightboxState | null): void;
+  openPromptEditor(nodeId: string | null): void;
   showToast(msg: string): void;
 }
 
@@ -169,25 +176,33 @@ let toastTimer: ReturnType<typeof setTimeout> | null = null;
 let draggedGroupChildren: { id: string; startX: number; startY: number }[] = [];
 let draggedGroupOrigin: { x: number; y: number } | null = null;
 
+async function persistNow(get: () => KomaState, set: (p: Partial<KomaState>) => void) {
+  if (saveTimer) {
+    clearTimeout(saveTimer);
+    saveTimer = null;
+  }
+  const s = get();
+  if (!s.boardId) return;
+  const file: BoardFile = {
+    app: 'yumeframe',
+    version: 1,
+    id: s.boardId,
+    name: s.boardName,
+    updatedAt: Date.now(),
+    nodes: flowToCanvasNodes(s.nodes),
+    edges: flowToCanvasEdges(s.edges)
+  };
+  await window.yume.boards.save(file);
+  const boards = await window.yume.boards.list();
+  set({ saveState: 'saved', boards });
+}
+
 function scheduleSave(get: () => KomaState, set: (p: Partial<KomaState>) => void) {
   set({ saveState: 'saving' });
   if (saveTimer) clearTimeout(saveTimer);
   saveTimer = setTimeout(() => {
-    const s = get();
-    if (!s.boardId) return;
-    const file: BoardFile = {
-      app: 'yumeframe',
-      version: 1,
-      id: s.boardId,
-      name: s.boardName,
-      updatedAt: Date.now(),
-      nodes: flowToCanvasNodes(s.nodes),
-      edges: flowToCanvasEdges(s.edges)
-    };
-    void window.yume.boards.save(file).then(async () => {
-      const boards = await window.yume.boards.list();
-      set({ saveState: 'saved', boards });
-    });
+    saveTimer = null;
+    void persistNow(get, set);
   }, 350);
 }
 
@@ -207,6 +222,9 @@ export const useKomaStore = create<KomaState>((set, get) => ({
   focusNodeId: null,
   outlineOpen: false,
   lightbox: null,
+  promptModalNodeId: null,
+  marqueeSelecting: false,
+  shiftHeld: false,
   toast: null,
 
   async init() {
@@ -243,6 +261,8 @@ export const useKomaStore = create<KomaState>((set, get) => ({
   },
 
   async switchBoard(id) {
+    if (get().boardId === id) return;
+    if (saveTimer) await persistNow(get, set);
     const board = await window.yume.boards.load(id);
     if (!board) return;
     await window.yume.prefs.set({ lastBoardId: board.id });
@@ -253,8 +273,21 @@ export const useKomaStore = create<KomaState>((set, get) => ({
       edges: toFlowEdges(board.edges),
       past: [],
       future: [],
+      promptModalNodeId: null,
+      lightbox: null,
       saveState: 'saved'
     });
+  },
+
+  async cycleBoard(delta) {
+    const { boards, boardId } = get();
+    if (boards.length <= 1) return;
+    const idx = boards.findIndex((b) => b.id === boardId);
+    const nextIdx = idx < 0 ? 0 : (idx + delta + boards.length) % boards.length;
+    const target = boards[nextIdx];
+    if (!target || target.id === boardId) return;
+    await get().switchBoard(target.id);
+    get().showToast(`${target.name}（${nextIdx + 1}/${boards.length}）`);
   },
 
   async createBoard(name) {
@@ -340,14 +373,38 @@ export const useKomaStore = create<KomaState>((set, get) => ({
     scheduleSave(get, set);
   },
 
+  setMarqueeSelecting(active) {
+    set({ marqueeSelecting: active });
+  },
+
+  setShiftHeld(held) {
+    set({ shiftHeld: held });
+  },
+
   onNodesChange(changes) {
     const hasRemove = changes.getByType('remove').length > 0;
     const posChanges = changes.getByType('position');
     const dimChanges = changes.getByType('dimensions');
+    const selectChanges = changes.getByType('select');
     if (hasRemove) get().pushHistory();
 
     set((s) => {
       let nextNodes = changes.applyTo(s.nodes);
+
+      // 按 Shift 框選或同時批次選取時，排除場次分組框（直接單點場次框仍可正常選取）
+      if (selectChanges.length > 0) {
+        const groupIds = new Set(s.nodes.filter((n) => n.type === 'group').map((n) => n.id));
+        const selectsNonGroup = selectChanges.some((c) => c.selected && !groupIds.has(c.id));
+        if (s.marqueeSelecting || s.shiftHeld || selectsNonGroup) {
+          const blockedGroups = new Set(
+            selectChanges.filter((c) => c.selected && groupIds.has(c.id)).map((c) => c.id)
+          );
+          if (blockedGroups.size > 0) {
+            nextNodes = nextNodes.map((n) => (blockedGroups.has(n.id) ? { ...n, selected: false } : n));
+          }
+        }
+      }
+
       // 同步更新 NodeResizer 變更後的寬高
       if (dimChanges.length) {
         nextNodes = nextNodes.map((n) => {
@@ -597,14 +654,20 @@ export const useKomaStore = create<KomaState>((set, get) => ({
     scheduleSave(get, set);
   },
 
-  arrangeBoard(targetGroupId) {
+  arrangeBoard(targetGroupId, mode = 'flow') {
     get().pushHistory();
     const canvasNodes = flowToCanvasNodes(get().nodes);
     const canvasEdges = flowToCanvasEdges(get().edges);
-    const arranged = autoArrangeNodes(canvasNodes, canvasEdges, targetGroupId);
+    const arranged = autoArrangeNodes(canvasNodes, canvasEdges, targetGroupId, mode);
     set({ nodes: toFlowNodes(arranged) });
     scheduleSave(get, set);
-    get().showToast(targetGroupId ? '已整理此場次卡片' : '已依邏輯順序排整全畫布');
+    const msg =
+      mode === 'horizontal'
+        ? '已橫向排整此場次卡片'
+        : targetGroupId
+          ? '已整理此場次卡片'
+          : '已依邏輯順序排整全畫布';
+    get().showToast(msg);
   },
 
   clearFocusNode() {
@@ -617,6 +680,10 @@ export const useKomaStore = create<KomaState>((set, get) => ({
 
   openLightbox(lb) {
     set({ lightbox: lb });
+  },
+
+  openPromptEditor(nodeId) {
+    set({ promptModalNodeId: nodeId });
   },
 
   showToast(msg) {

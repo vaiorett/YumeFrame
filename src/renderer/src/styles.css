@@ -136,6 +136,11 @@ textarea {
   border-radius: 20px !important;
 }
 
+/* 按住 Shift 框選場次內畫面時，場次框完全穿透指標事件、不被誤選 */
+.canvas-root.is-shift-held .react-flow__node-group {
+  pointer-events: none !important;
+}
+
 .react-flow__node-text,
 .react-flow__node-shot,
 .react-flow__node-media {
@@ -223,6 +228,18 @@ textarea {
 .board-name-input:focus {
   background: var(--bg-input);
   border-color: var(--border);
+}
+
+.board-index-pill {
+  font-size: 11px;
+  color: var(--text-muted);
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 1px 7px;
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+  flex-shrink: 0;
 }
 
 .save-dot {
@@ -772,7 +789,16 @@ textarea {
 .shot-prompt-wrap {
   border-top: 1px solid rgba(148, 130, 165, 0.18);
   background: var(--bg-card-soft);
-  padding: 5px 10px 8px;
+  padding: 6px 10px 8px;
+  transition: background 0.15s;
+}
+
+.shot-prompt-wrap.is-clickable {
+  cursor: pointer;
+}
+
+.shot-prompt-wrap.is-clickable:hover {
+  background: rgba(236, 72, 153, 0.08);
 }
 
 .shot-prompt-head {
@@ -785,16 +811,27 @@ textarea {
   margin-bottom: 3px;
 }
 
-.shot-prompt {
-  width: 100%;
-  height: 46px;
-  resize: none;
-  border: none;
-  outline: none;
-  background: transparent;
+.shot-prompt-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.shot-prompt-preview {
   font-size: 11.5px;
-  line-height: 1.45;
+  line-height: 1.48;
   color: var(--text-secondary);
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  min-height: 36px;
+  word-break: break-word;
+}
+
+.shot-prompt-preview.is-empty {
+  color: var(--text-muted);
+  opacity: 0.72;
 }
 
 /* ────────── 3. 畫面卡（純影片 / 圖片） ────────── */
@@ -996,6 +1033,13 @@ textarea {
   color: var(--text-muted);
 }
 
+.group-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
 .group-arrange-btn {
   display: inline-flex;
   align-items: center;
@@ -1007,7 +1051,7 @@ textarea {
   color: var(--text-secondary);
   font-size: 11.5px;
   cursor: pointer;
-  opacity: 0.78;
+  opacity: 0.84;
 }
 
 .group-arrange-btn:hover {
@@ -1307,6 +1351,137 @@ textarea {
   max-height: 78vh;
   object-fit: contain;
   display: block;
+}
+
+/* ────────── 鏡頭卡 Prompt 居中浮出編輯框 ────────── */
+.prompt-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 65;
+  background: rgba(15, 12, 26, 0.46);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  display: grid;
+  place-items: center;
+  padding: 24px;
+}
+
+.prompt-modal-box {
+  width: min(760px, 90vw);
+  max-height: 84vh;
+  background: var(--bg-card);
+  border: 1.5px solid var(--border-accent);
+  border-radius: 18px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  box-shadow: 0 24px 64px rgba(15, 10, 28, 0.36);
+}
+
+.prompt-modal-head {
+  padding: 13px 16px;
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.prompt-modal-title-group {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+
+.prompt-modal-title-group h3 {
+  margin: 0;
+  font-size: 14.5px;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.prompt-char-count {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 1px 8px;
+  flex-shrink: 0;
+}
+
+.prompt-modal-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.prompt-modal-script-ref {
+  padding: 10px 16px;
+  background: var(--bg-card-soft);
+  border-bottom: 1px solid var(--border);
+  max-height: 110px;
+  overflow-y: auto;
+}
+
+.prompt-ref-label {
+  display: inline-block;
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--accent-pink);
+  margin-bottom: 3px;
+}
+
+.prompt-modal-script-ref p {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--text-secondary);
+  white-space: pre-wrap;
+}
+
+.prompt-modal-body {
+  flex: 1;
+  min-height: 280px;
+  display: flex;
+  padding: 14px 16px;
+}
+
+.prompt-modal-textarea {
+  flex: 1;
+  width: 100%;
+  min-height: 270px;
+  resize: none;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg-input);
+  padding: 13px 15px;
+  font-size: 14px;
+  line-height: 1.7;
+  color: var(--text-primary);
+  outline: none;
+}
+
+.prompt-modal-textarea:focus {
+  border-color: var(--border-accent);
+}
+
+.prompt-modal-foot {
+  padding: 10px 16px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.prompt-foot-hint {
+  font-size: 11.5px;
+  color: var(--text-muted);
 }
 
 .koma-toast {

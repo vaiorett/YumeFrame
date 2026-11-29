@@ -1,13 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useReactFlow } from '@xyflow/react';
 import { computeOutline } from '@shared/layout';
-import { SHOT_STATUS_META, type ShotStatus } from '@shared/types';
+import { SHOT_STATUS_META, type ShotCardData, type ShotStatus } from '@shared/types';
 import { flowToCanvasEdges, flowToCanvasNodes, useKomaStore } from '../store';
 import {
   BrandLogo,
   IconArrange,
   IconChevronDown,
   IconClose,
+  IconCopy,
   IconExport,
   IconFit,
   IconFolder,
@@ -34,6 +35,7 @@ export function TopFloatingHud() {
 
   const renameBoard = useKomaStore((s) => s.renameBoard);
   const switchBoard = useKomaStore((s) => s.switchBoard);
+  const cycleBoard = useKomaStore((s) => s.cycleBoard);
   const createBoard = useKomaStore((s) => s.createBoard);
   const removeBoard = useKomaStore((s) => s.removeBoard);
   const exportObsidian = useKomaStore((s) => s.exportObsidian);
@@ -43,6 +45,8 @@ export function TopFloatingHud() {
 
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
+  const pillRef = useRef<HTMLDivElement>(null);
+  const lastWheelAt = useRef(0);
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -53,10 +57,34 @@ export function TopFloatingHud() {
     return () => window.removeEventListener('mousedown', onDown);
   }, [menuOpen]);
 
+  // 游標停在左上角畫布切換區時，滑動滑鼠滾輪可直接切換畫布（並阻擋畫布縮放）
+  useEffect(() => {
+    const el = pillRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      if (Math.abs(e.deltaY) < 2 && Math.abs(e.deltaX) < 2) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const now = Date.now();
+      if (now - lastWheelAt.current < 160) return;
+      lastWheelAt.current = now;
+      const delta = (e.deltaY || e.deltaX) > 0 ? 1 : -1;
+      void cycleBoard(delta);
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, [cycleBoard]);
+
+  const currentBoardIdx = boards.findIndex((b) => b.id === boardId);
+
   return (
     <>
       <div className="hud-top-left" ref={menuRef}>
-        <div className="glass-pill brand-pill">
+        <div
+          ref={pillRef}
+          className="glass-pill brand-pill"
+          title="滾動滑鼠滾輪可直接切換上／下一張畫布"
+        >
           <BrandLogo size={22} />
           <input
             className="board-name-input"
@@ -64,10 +92,15 @@ export function TopFloatingHud() {
             aria-label="畫布名稱"
             onChange={(e) => void renameBoard(e.target.value)}
           />
+          {boards.length > 1 && currentBoardIdx >= 0 && (
+            <span className="board-index-pill" title="滑動滾輪切換畫布">
+              {currentBoardIdx + 1}/{boards.length}
+            </span>
+          )}
           <button
             type="button"
             className="hud-icon-btn"
-            title="切換或管理畫布"
+            title="展開畫布清單（或直接滾動滑鼠滾輪切換）"
             onClick={() => setMenuOpen((v) => !v)}
           >
             <IconChevronDown size={14} />
@@ -441,6 +474,89 @@ export function MediaLightbox() {
           ) : (
             <img src={window.yume.mediaUrl(lb.filePath)} alt={lb.title} />
           )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function PromptEditorModal() {
+  const nodeId = useKomaStore((s) => s.promptModalNodeId);
+  const openPromptEditor = useKomaStore((s) => s.openPromptEditor);
+  const updateNodeData = useKomaStore((s) => s.updateNodeData);
+  const showToast = useKomaStore((s) => s.showToast);
+  const node = useKomaStore((s) => (s.promptModalNodeId ? s.nodes.find((n) => n.id === s.promptModalNodeId) : undefined));
+  const areaRef = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    if (!nodeId) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') openPromptEditor(null);
+    };
+    window.addEventListener('keydown', onKey);
+    const t = setTimeout(() => {
+      const el = areaRef.current;
+      if (el) {
+        el.focus();
+        el.setSelectionRange(el.value.length, el.value.length);
+      }
+    }, 20);
+    return () => {
+      clearTimeout(t);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [nodeId, openPromptEditor]);
+
+  if (!nodeId || !node || node.data.kind !== 'shot') return null;
+
+  const d = node.data as ShotCardData;
+  const copyPrompt = () => {
+    if (!d.prompt.trim()) return;
+    void window.yume.copyText(d.prompt).then(() => showToast('已複製完整 Prompt'));
+  };
+
+  return (
+    <div className="prompt-modal-backdrop" onClick={() => openPromptEditor(null)}>
+      <div className="prompt-modal-box glass-card" onClick={(e) => e.stopPropagation()}>
+        <div className="prompt-modal-head">
+          <div className="prompt-modal-title-group">
+            <span className="shot-code">{d.code || 'SHOT'}</span>
+            <h3>{d.title || '鏡頭 Prompt 檢視與編輯'}</h3>
+            <span className="prompt-char-count">{d.prompt.length} 字</span>
+          </div>
+          <div className="prompt-modal-actions">
+            <button type="button" className="dock-btn accent" onClick={copyPrompt}>
+              <IconCopy size={14} />
+              <span>複製 Prompt</span>
+            </button>
+            <button type="button" className="hud-icon-btn" title="關閉 (Esc)" onClick={() => openPromptEditor(null)}>
+              <IconClose size={16} />
+            </button>
+          </div>
+        </div>
+
+        {d.script.trim() && (
+          <div className="prompt-modal-script-ref">
+            <span className="prompt-ref-label">對應劇本</span>
+            <p>{d.script}</p>
+          </div>
+        )}
+
+        <div className="prompt-modal-body">
+          <textarea
+            ref={areaRef}
+            className="prompt-modal-textarea"
+            value={d.prompt}
+            placeholder="輸入或檢視完整生成提示詞（支援自動即時儲存，按 Esc 或點擊外部關閉）…"
+            onChange={(e) => updateNodeData(nodeId, { prompt: e.target.value })}
+          />
+        </div>
+
+        <div className="prompt-modal-foot">
+          <span className="prompt-foot-hint">內容會即時同步至鏡頭卡並自動存檔（按 Esc 關閉）</span>
+          <button type="button" className="mini-action-btn" onClick={() => openPromptEditor(null)}>
+            完成
+          </button>
         </div>
       </div>
     </div>

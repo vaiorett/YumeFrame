@@ -21,6 +21,7 @@ import {
   IconPlay,
   IconPrompt,
   IconRepeat,
+  IconRow,
   IconTrash,
   IconVolume,
   IconVolumeOff
@@ -266,6 +267,7 @@ export const ShotCard = memo(function ShotCard({ id, data, selected }: NodeProps
   const boardId = useKomaStore((s) => s.boardId);
   const updateNodeData = useKomaStore((s) => s.updateNodeData);
   const openLightbox = useKomaStore((s) => s.openLightbox);
+  const openPromptEditor = useKomaStore((s) => s.openPromptEditor);
   const showToast = useKomaStore((s) => s.showToast);
   const [dropHover, setDropHover] = useState(false);
   const emptyDownPos = useRef<{ x: number; y: number } | null>(null);
@@ -474,22 +476,52 @@ export const ShotCard = memo(function ShotCard({ id, data, selected }: NodeProps
         />
       </div>
 
-      {/* 生成提示詞區（可折疊 + 一鍵複製） */}
+      {/* 生成提示詞區（點擊即在畫面中央浮出檢視／編輯全部 Prompt） */}
       {d.showPrompt && (
-        <div className="shot-prompt-wrap">
+        <div
+          className="shot-prompt-wrap is-clickable nodrag"
+          role="button"
+          tabIndex={0}
+          title="點擊於畫面中央展開檢視與編輯完整 Prompt"
+          onClick={() => openPromptEditor(id)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              openPromptEditor(id);
+            }
+          }}
+        >
           <div className="shot-prompt-head">
             <span>PROMPT</span>
-            <button type="button" className="card-subtle-btn nodrag" onClick={copyPrompt}>
-              <IconCopy size={12} />
-              <span>複製</span>
-            </button>
+            <div className="shot-prompt-actions">
+              <button
+                type="button"
+                className="card-subtle-btn"
+                title="於中央展開完整 Prompt"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  openPromptEditor(id);
+                }}
+              >
+                <IconExpand size={11} />
+                <span>展開</span>
+              </button>
+              <button
+                type="button"
+                className="card-subtle-btn"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  copyPrompt();
+                }}
+              >
+                <IconCopy size={12} />
+                <span>複製</span>
+              </button>
+            </div>
           </div>
-          <textarea
-            className="shot-prompt nodrag nowheel"
-            value={d.prompt}
-            placeholder="輸入給 Flow / ChatGPT 的生成提示詞…"
-            onChange={(e) => updateNodeData(id, { prompt: e.target.value })}
-          />
+          <div className={`shot-prompt-preview ${d.prompt.trim() ? '' : 'is-empty'}`}>
+            {d.prompt.trim() || '點擊此處在中央浮出框輸入完整 Prompt…'}
+          </div>
         </div>
       )}
     </div>
@@ -599,14 +631,24 @@ export const GroupCard = memo(function GroupCard({ id, data, selected }: NodePro
         selected={selected}
         color={d.color}
         extra={
-          <button
-            type="button"
-            className="tb-icon-btn"
-            title="自動整理框內卡片並貼齊邊框"
-            onClick={() => arrangeBoard(id)}
-          >
-            <IconArrange size={14} />
-          </button>
+          <>
+            <button
+              type="button"
+              className="tb-icon-btn"
+              title="單列橫向排版框內卡片"
+              onClick={() => arrangeBoard(id, 'horizontal')}
+            >
+              <IconRow size={14} />
+            </button>
+            <button
+              type="button"
+              className="tb-icon-btn"
+              title="依連線自動整理框內卡片並貼齊邊框"
+              onClick={() => arrangeBoard(id, 'flow')}
+            >
+              <IconArrange size={14} />
+            </button>
+          </>
         }
       />
       <FourHandles />
@@ -626,15 +668,26 @@ export const GroupCard = memo(function GroupCard({ id, data, selected }: NodePro
             onChange={(e) => updateNodeData(id, { subtitle: e.target.value })}
           />
         </div>
-        <button
-          type="button"
-          className="group-arrange-btn nodrag"
-          title="自動整理此場次內的卡片"
-          onClick={() => arrangeBoard(id)}
-        >
-          <IconArrange size={13} />
-          <span>整理</span>
-        </button>
+        <div className="group-head-actions nodrag">
+          <button
+            type="button"
+            className="group-arrange-btn"
+            title="將此場次內的所有卡片排成單一橫列"
+            onClick={() => arrangeBoard(id, 'horizontal')}
+          >
+            <IconRow size={13} />
+            <span>橫排</span>
+          </button>
+          <button
+            type="button"
+            className="group-arrange-btn"
+            title="依連線層級自動整理此場次內的卡片"
+            onClick={() => arrangeBoard(id, 'flow')}
+          >
+            <IconArrange size={13} />
+            <span>整理</span>
+          </button>
+        </div>
       </div>
     </div>
   );

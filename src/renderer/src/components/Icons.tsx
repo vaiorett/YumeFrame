@@ -84,6 +84,14 @@ export const IconArrange = (p: IconProps) => (
   </Icon>
 );
 
+export const IconRow = (p: IconProps) => (
+  <Icon {...p}>
+    <rect x="2.5" y="6" width="5" height="12" rx="1.4" />
+    <rect x="9.5" y="6" width="5" height="12" rx="1.4" />
+    <rect x="16.5" y="6" width="5" height="12" rx="1.4" />
+  </Icon>
+);
+
 export const IconSun = (p: IconProps) => (
   <Icon {...p}>
     <circle cx="12" cy="12" r="4" />

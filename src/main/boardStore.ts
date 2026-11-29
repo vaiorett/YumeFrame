@@ -99,7 +99,9 @@ export class BoardStore {
         // 跳過損毀檔案
       }
     }
-    return summaries.sort((a, b) => b.updatedAt - a.updatedAt);
+    return summaries.sort(
+      (a, b) => a.name.localeCompare(b.name, 'zh-Hant', { numeric: true }) || a.id.localeCompare(b.id)
+    );
   }
 
   async loadBoard(id: string): Promise<BoardFile | null> {
